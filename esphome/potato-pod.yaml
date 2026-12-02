@@ -1,0 +1,654 @@
+# Potato Pod controller - ESP32 DevKit (esp32dev) running ESPHome.
+#
+# Fail-safe principle: the pump is wired to the relay's NORMALLY-CLOSED
+# contact. The ESP32 energises the relay only to STOP the pump during the
+# "off" part of the mist cycle. If the ESP32 crashes, reboots, loses Wi-Fi
+# or loses power, the relay drops out and the pump runs continuously.
+# Roots in low-pressure aeroponics tolerate continuous spray; they do not
+# tolerate a dry chamber.
+#
+# The mist cycle runs on the ESP32 itself. Anything else (your own server,
+# dashboards, AI summaries) only reads data and adjusts settings over HTTP,
+# so if that software crashes the plant carries on regardless.
+#
+# Interface for your own software (ESPHome web_server v3, HTTP basic auth):
+#   GET  /sensor/<name>                  e.g. /sensor/Solution%20temperature, /sensor/Mist%20flow
+#   GET  /binary_sensor/<name>           e.g. /binary_sensor/Pump%20fault
+#   POST /number/<name>/set?value=60     e.g. /number/Mist%20on%20time/set?value=45
+#   POST /select/Pump%20mode/set?option=Continuous
+#   GET  /events                         Server-Sent Events: every state change, live
+# Interim alerts go straight from the ESP32 to your phone via ntfy.sh until
+# your own software takes over.
+#
+# Pins (ESP32 DevKit v1):
+#   GPIO21/22  I2C SDA/SCL -> SHT31 (air by the canopy)
+#   (pH and EC are checked by hand with a pen meter; there are no probes on the ESP32)
+#   GPIO4      1-Wire      -> 2x DS18B20 (solution, root chamber air), 4.7k pull-up
+#   GPIO26     relay IN    -> pump STOP relay (high-trigger module)
+#   GPIO27     flow meter  -> YF-S201 pulse output (via 10k/20k divider if powered at 5 V)
+#   GPIO25     float sw. 1 -> "low-ish" float, ~4 cm up; to GND, closed = water present
+#   GPIO19     float sw. 2 -> "critical" float, ~2 cm up (just above pump intake)
+#   GPIO18     buzzer      -> passive piezo (+ to GPIO18, - to GND, or via 100R)
+#   GPIO23     warning LED -> amber 5 mm LED + 220R to GND, on the front face
+#   GPIO13     button      -> front push button to GND: mute alarm / test
+#   GPIO16/17  HX711       -> DOUT/SCK (optional load cells)
+#   GPIO2      on-board LED status
+#   (mains lamp: switched over Wi-Fi by a Shelly smart plug, see lamp_plug_url)
+#   GPIO33     optional: MOSFET gate for a 12/24 V strip lamp (PWM dimming)
+#   GPIO14     optional: white inspection LED MOSFET gate
+#   GPIO32     optional: 12 V PC fan PWM (blue wire), a small fan over the canopy
+
+substitutions:
+  name: potato-pod
+  friendly_name: Potato Pod
+  # --- calibration: replace with your own readings (see build guide) ---
+  ntfy_topic: !secret ntfy_topic   # long random string; subscribe in the ntfy app
+  flow_lpm_per_ppm: "0.002222"   # 1/450: YF-S201 gives ~450 pulses per litre
+  loadcell_zero_raw: "0"         # HX711 raw value with nothing on the board
+  loadcell_ref_raw: "100000"     # HX711 raw value with ref_kg on the board
+  loadcell_ref_kg: "10.0"
+  # Mains grow lamp on a Shelly Plus Plug UK (Gen2+, local HTTP API). Give the
+  # plug a fixed IP in your router and put it here, e.g. "http://192.168.1.50".
+  # Leave empty if the lamp is a 12/24 V strip lamp on the GPIO33 MOSFET.
+  lamp_plug_url: ""
+
+esphome:
+  name: ${name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: -100
+    then:
+      - logger.log: "Boot: pump defaults to running until the cycle takes over"
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "Potato Pod Fallback"
+    password: !secret fallback_password
+
+captive_portal:
+
+# Dashboard + REST/SSE API at http://potato-pod.local
+web_server:
+  port: 80
+  version: 3
+  auth:
+    type: digest
+    username: !secret web_username
+    password: !secret web_password
+
+# Interim push alerts: install the ntfy app and subscribe to your topic
+http_request:
+  timeout: 10s
+
+script:
+  # Switch the mains lamp's smart plug. Re-sent every 5 min, so a missed
+  # request or a plug reboot corrects itself.
+  - id: lamp_plug_set
+    mode: queued
+    max_runs: 2
+    parameters:
+      lamp_on: bool
+    then:
+      - http_request.get:
+          url: !lambda 'return std::string("${lamp_plug_url}") + "/rpc/Switch.Set?id=0&on=" + (lamp_on ? "true" : "false");'
+          capture_response: false
+  - id: notify
+    mode: queued
+    parameters:
+      title: string
+      message: string
+      priority: string
+    then:
+      - http_request.post:
+          url: https://ntfy.sh/${ntfy_topic}
+          request_headers:
+            Title: !lambda return title;
+            Priority: !lambda return priority;
+            Tags: potato
+          body: !lambda return message;
+
+i2c:
+  sda: GPIO21
+  scl: GPIO22
+  scan: true
+
+one_wire:
+  - platform: gpio
+    pin: GPIO4
+
+status_led:
+  pin: GPIO2
+
+# Local clock for the light schedule (keeps time without Wi-Fi once synced)
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/London
+
+# ---------------------------------------------------------------- globals
+globals:
+  - id: lamp_cmd            # last state sent to the lamp plug (-1 = none yet)
+    type: int
+    initial_value: "-1"
+  - id: lamp_resend
+    type: int
+    initial_value: "0"
+  - id: cycle_pos
+    type: int
+    initial_value: "0"
+  - id: pump_on_secs
+    type: int
+    initial_value: "0"
+  - id: off_mode_secs
+    type: int
+    initial_value: "0"
+  # water alarm: muted until the next refill; minutes since last beep
+  - id: alarm_muted
+    type: bool
+    restore_value: true
+    initial_value: "false"
+  - id: beep_mins
+    type: int
+    initial_value: "9999"
+  - id: led_mode            # 0 off, 1 slow flash, 2 fast flash
+    type: int
+    initial_value: "-1"
+
+# ---------------------------------------------------------------- outputs
+output:
+  - platform: gpio
+    id: pump_stop_relay_out
+    pin: GPIO26
+  - platform: ledc
+    id: grow_pwm
+    pin: GPIO33
+    frequency: 2000Hz
+  - platform: ledc
+    id: white_pwm
+    pin: GPIO14
+    frequency: 2000Hz
+  - platform: ledc
+    id: fan_pwm
+    pin: GPIO32
+    frequency: 25000Hz
+  - platform: ledc
+    id: buzzer_out
+    pin: GPIO18
+  - platform: gpio
+    id: warn_led_out
+    pin: GPIO23
+
+# Beeps for the water alarm (passive piezo)
+rtttl:
+  id: buzzer
+  output: buzzer_out
+  gain: 0.6
+
+light:
+  - platform: monochromatic
+    id: grow_light
+    name: "Grow light"
+    output: grow_pwm
+    default_transition_length: 30s     # gentle sunrise / sunset
+    restore_mode: ALWAYS_OFF
+  - platform: monochromatic
+    id: white_light
+    name: "Inspection light"
+    output: white_pwm
+    default_transition_length: 0s
+    restore_mode: ALWAYS_OFF
+  # Front warning LED: slow flash = top up this week, fast flash = top up now
+  - platform: binary
+    id: warn_led
+    name: "Water warning LED"
+    output: warn_led_out
+    restore_mode: ALWAYS_OFF
+    entity_category: diagnostic
+    effects:
+      - strobe:
+          name: "Slow flash"
+          colors:
+            - state: true
+              duration: 300ms
+            - state: false
+              duration: 2700ms
+      - strobe:
+          name: "Fast flash"
+          colors:
+            - state: true
+              duration: 200ms
+            - state: false
+              duration: 300ms
+
+fan:
+  - platform: speed
+    id: exhaust_fan
+    name: "Exhaust fan"
+    output: fan_pwm
+    restore_mode: ALWAYS_ON
+
+switch:
+  # Internal: ON = relay energised = pump STOPPED
+  - platform: output
+    id: pump_stop_relay
+    output: pump_stop_relay_out
+    restore_mode: ALWAYS_OFF
+    internal: true
+
+# ---------------------------------------------------------------- controls
+number:
+  - platform: template
+    id: mist_on_s
+    name: "Mist on time"
+    icon: mdi:spray
+    unit_of_measurement: s
+    min_value: 5
+    max_value: 900
+    step: 5
+    initial_value: 60
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: mist_off_s
+    name: "Mist off time"
+    icon: mdi:timer-sand
+    unit_of_measurement: s
+    min_value: 0
+    max_value: 1800
+    step: 15
+    initial_value: 240
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: light_on_hour
+    name: "Light on at (hour)"
+    icon: mdi:weather-sunset-up
+    min_value: 0
+    max_value: 23.5
+    step: 0.5
+    initial_value: 0.5
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: photoperiod_h
+    name: "Photoperiod"
+    icon: mdi:sun-clock
+    unit_of_measurement: h
+    min_value: 8
+    max_value: 20
+    step: 0.5
+    initial_value: 16
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: light_level
+    name: "Grow light level"
+    icon: mdi:brightness-6
+    unit_of_measurement: "%"
+    min_value: 10
+    max_value: 100
+    step: 5
+    initial_value: 100
+    restore_value: true
+    optimistic: true
+  - platform: template
+    id: flow_min_lpm
+    name: "Pump fault flow threshold"
+    unit_of_measurement: L/min
+    min_value: 0.1
+    max_value: 5
+    step: 0.1
+    initial_value: 0.5
+    restore_value: true
+    optimistic: true
+    entity_category: config
+  - platform: template
+    id: quiet_from_h
+    name: "Quiet hours from"
+    icon: mdi:volume-off
+    min_value: 0
+    max_value: 23.5
+    step: 0.5
+    initial_value: 22
+    restore_value: true
+    optimistic: true
+    entity_category: config
+  - platform: template
+    id: quiet_until_h
+    name: "Quiet hours until"
+    icon: mdi:volume-high
+    min_value: 0
+    max_value: 23.5
+    step: 0.5
+    initial_value: 8
+    restore_value: true
+    optimistic: true
+    entity_category: config
+
+select:
+  - platform: template
+    id: pump_mode
+    name: "Pump mode"
+    icon: mdi:water-pump
+    options:
+      - "Auto cycle"
+      - "Continuous"
+      - "Off (30 min maintenance)"
+    initial_option: "Auto cycle"
+    restore_value: true
+    optimistic: true
+    on_value:
+      then:
+        - lambda: |-
+            id(cycle_pos) = 0;
+            id(off_mode_secs) = 0;
+
+button:
+  - platform: restart
+    name: "Restart controller"
+  - platform: template
+    name: "Mute water alarm"
+    icon: mdi:bell-off
+    on_press:
+      - lambda: id(alarm_muted) = true;
+  - platform: template
+    name: "Test water alarm"
+    icon: mdi:bell-ring
+    on_press:
+      - rtttl.play: "test:d=8,o=6,b=180:c,e,g,c7"
+      - light.turn_on:
+          id: warn_led
+          effect: "Fast flash"
+      - delay: 5s
+      - lambda: id(led_mode) = -1;   # let the alarm loop restore the real state
+
+# ---------------------------------------------------------------- the loop
+interval:
+  - interval: 1s
+    then:
+      - lambda: |-
+          // 0 = Auto cycle, 1 = Continuous, 2 = Off (30 min maintenance)
+          auto idx = id(pump_mode).active_index();
+          const int mode = idx.has_value() ? (int) *idx : 0;
+          bool want_on = true;
+          if (mode == 1) {
+            want_on = true;
+          } else if (mode == 2) {
+            want_on = false;
+            id(off_mode_secs)++;
+            if (id(off_mode_secs) >= 30 * 60) {
+              // never leave the roots dry because someone forgot
+              auto call = id(pump_mode).make_call();
+              call.set_index(0);
+              call.perform();
+            }
+          } else {
+            const int on_s = (int) id(mist_on_s).state;
+            const int off_s = (int) id(mist_off_s).state;
+            const int period = on_s + off_s;
+            if (period <= 0 || off_s == 0) {
+              want_on = true;
+            } else {
+              id(cycle_pos) = (id(cycle_pos) + 1) % period;
+              want_on = id(cycle_pos) < on_s;
+            }
+          }
+          // relay ON stops the pump
+          if (want_on && id(pump_stop_relay).state) id(pump_stop_relay).turn_off();
+          if (!want_on && !id(pump_stop_relay).state) id(pump_stop_relay).turn_on();
+          id(pump_on_secs) = want_on ? id(pump_on_secs) + 1 : 0;
+
+  # Water alarm. Two floats: "low-ish" (~1-2 weeks left at peak drinking)
+  # and "critical" (a few days left, pump intake close). Low-ish: slow flash
+  # plus a short chirp every 2 h. Critical: fast flash plus beeps every
+  # 10 min. No beeps in quiet hours; the LED keeps flashing. Mute (button or
+  # API) silences beeps until the next refill; the LED still flashes.
+  # The front LED is tiny and faces the room, not the leaves, so it does not
+  # break the plant's night.
+  - interval: 10s
+    then:
+      - lambda: |-
+          const bool crit = id(water_critical).state;
+          const bool low = crit || id(water_low).state;
+          if (!low) id(alarm_muted) = false;           // refilled: re-arm
+          const int want_led = crit ? 2 : (low ? 1 : 0);
+          if (want_led != id(led_mode)) {
+            id(led_mode) = want_led;
+            if (want_led == 0) {
+              id(warn_led).turn_off().perform();
+            } else {
+              auto call = id(warn_led).turn_on();
+              call.set_effect(want_led == 2 ? "Fast flash" : "Slow flash");
+              call.perform();
+            }
+          }
+          if (!low) { id(beep_mins) = 9999; return; }
+          // quiet hours (window may wrap past midnight)
+          bool quiet = false;
+          auto now = id(sntp_time).now();
+          if (now.is_valid()) {
+            const float t = now.hour + now.minute / 60.0f;
+            const float a = id(quiet_from_h).state, b = id(quiet_until_h).state;
+            quiet = (a <= b) ? (t >= a && t < b) : (t >= a || t < b);
+          }
+          if (quiet || id(alarm_muted)) return;
+          const int every = crit ? 10 : 120;
+          if (id(beep_mins) >= every) {
+            id(beep_mins) = 0;
+            id(buzzer).play(std::string(crit ? "crit:d=16,o=6,b=200:a,p,a,p,a,8p,a,p,a,p,a"
+                                             : "low:d=16,o=6,b=160:e,p,c"));
+          }
+  - interval: 60s
+    then:
+      - lambda: if (id(beep_mins) < 9999) id(beep_mins)++;
+
+  # Light schedule: runs on the ESP32 so the plant's day survives Wi-Fi or
+  # server outages. Only acts once the clock has synced.
+  - interval: 30s
+    then:
+      - lambda: |-
+          auto now = id(sntp_time).now();
+          if (!now.is_valid()) return;
+          const float t = now.hour + now.minute / 60.0f;
+          const float start = id(light_on_hour).state;
+          const float len = id(photoperiod_h).state;
+          float since = t - start;
+          if (since < 0) since += 24.0f;
+          const bool day = since < len;
+          const float level = id(light_level).state / 100.0f;
+          auto st = id(grow_light).current_values;
+          const bool on = st.is_on();
+          const float br = st.get_brightness();
+          if (day && (!on || fabsf(br - level) > 0.02f)) {
+            auto call = id(grow_light).turn_on();
+            call.set_brightness(level);
+            call.perform();
+          } else if (!day && on) {
+            id(grow_light).turn_off().perform();
+          }
+          // mains lamp on a smart plug: on/off only (dim it by hanging it higher)
+          if (!std::string("${lamp_plug_url}").empty()) {
+            id(lamp_resend)++;
+            if ((day ? 1 : 0) != id(lamp_cmd) || id(lamp_resend) >= 10) {
+              id(lamp_cmd) = day ? 1 : 0;
+              id(lamp_resend) = 0;
+              id(lamp_plug_set).execute(day);
+            }
+          }
+      # Fan: at least 30%, ramps 22-28 C, extra for high humidity
+      - lambda: |-
+          float t = id(air_temp).state;
+          float rh = id(air_rh).state;
+          float sp = 30.0f;
+          if (!isnan(t)) sp = std::max(sp, 30.0f + (t - 22.0f) * (70.0f / 6.0f));
+          if (!isnan(rh) && rh > 85.0f) sp = std::max(sp, 60.0f);
+          if (isnan(t)) sp = 70.0f;
+          sp = std::min(100.0f, std::max(30.0f, sp));
+          auto call = id(exhaust_fan).turn_on();
+          call.set_speed((int) roundf(sp));
+          call.perform();
+
+# ---------------------------------------------------------------- sensors
+sensor:
+  - platform: dallas_temp
+    id: solution_temp
+    name: "Solution temperature"
+    # address: 0x1234567890abcdef   # fill in from the boot log, one per probe
+    index: 0
+    update_interval: 30s
+    on_value_range:
+      - above: 23.0
+        then:
+          - script.execute:
+              id: notify
+              title: "Potato Pod: solution warm"
+              message: !lambda 'return "Solution is " + to_string((int) x) + " C. Above ~20 C tuber set drops and root rot risk rises.";'
+              priority: "default"
+  - platform: dallas_temp
+    id: chamber_temp
+    name: "Root chamber temperature"
+    # address: 0xfedcba0987654321
+    index: 1
+    update_interval: 30s
+
+  - platform: sht3xd
+    address: 0x44
+    temperature:
+      id: air_temp
+      name: "Grow chamber temperature"
+    humidity:
+      id: air_rh
+      name: "Grow chamber humidity"
+    update_interval: 30s
+
+  # Flow meter on the pump line: proves the pump is actually moving water
+  - platform: pulse_counter
+    id: flow_lpm
+    name: "Mist flow"
+    pin:
+      number: GPIO27
+      mode: INPUT_PULLUP
+    unit_of_measurement: L/min
+    accuracy_decimals: 2
+    update_interval: 10s
+    filters:
+      - multiply: ${flow_lpm_per_ppm}   # pulses/min -> L/min
+
+  # Optional: load cells (not used in the cube version; kept for the tote build)
+  - platform: hx711
+    id: system_mass
+    name: "System mass"
+    dout_pin: GPIO16
+    clk_pin: GPIO17
+    gain: 128
+    update_interval: 60s
+    unit_of_measurement: kg
+    accuracy_decimals: 2
+    filters:
+      - median:
+          window_size: 5
+          send_every: 1
+      - calibrate_linear:
+          - ${loadcell_zero_raw} -> 0
+          - ${loadcell_ref_raw} -> ${loadcell_ref_kg}
+
+  - platform: wifi_signal
+    name: "Wi-Fi signal"
+    update_interval: 60s
+  - platform: uptime
+    name: "Uptime"
+
+binary_sensor:
+  # Float switches close to GND when water is present; open = low OR broken
+  # wire, so a cut cable also raises the alarm. Long filters ignore ripples
+  # from the mister and the plant knocking the float.
+  - platform: gpio
+    id: water_low
+    name: "Water low"
+    device_class: problem
+    pin:
+      number: GPIO25
+      mode: INPUT_PULLUP
+    filters:
+      - delayed_on: 60s
+      - delayed_off: 30s
+    on_press:
+      - script.execute:
+          id: notify
+          title: "Potato Pod: top up this week"
+          message: "Water is low-ish: roughly 1-2 weeks left. Top up with plain water, then recheck EC."
+          priority: "default"
+  - platform: gpio
+    id: water_critical
+    name: "Water critical"
+    device_class: problem
+    pin:
+      number: GPIO19
+      mode: INPUT_PULLUP
+    filters:
+      - delayed_on: 60s
+      - delayed_off: 30s
+    on_press:
+      - script.execute:
+          id: notify
+          title: "Potato Pod: TOP UP NOW"
+          message: "Water nearly gone: a few days at most before the pump runs dry."
+          priority: "high"
+
+  # Front button: short press = mute until refilled, long press = test
+  - platform: gpio
+    id: front_button
+    name: "Front button"
+    internal: true
+    pin:
+      number: GPIO13
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+    on_click:
+      - min_length: 30ms
+        max_length: 1s
+        then:
+          - lambda: id(alarm_muted) = true;
+          - rtttl.play: "ok:d=32,o=6,b=200:g"
+      - min_length: 2s
+        max_length: 6s
+        then:
+          - rtttl.play: "test:d=8,o=6,b=180:c,e,g,c7"
+
+  - platform: template
+    id: pump_running
+    name: "Pump running"
+    device_class: running
+    lambda: return !id(pump_stop_relay).state;
+
+  - platform: template
+    id: pump_fault
+    name: "Pump fault"
+    device_class: problem
+    # commanded on for 20 s+ but the flow meter sees (almost) nothing
+    lambda: |-
+      return id(pump_on_secs) >= 20 && id(flow_lpm).state < id(flow_min_lpm).state;
+    filters:
+      - delayed_on: 15s
+    on_press:
+      - script.execute:
+          id: notify
+          title: "Potato Pod: PUMP FAULT"
+          message: "Pump commanded on but no flow. Roots start drying within an hour or two. Check pump, hose and reservoir now."
+          priority: "urgent"
+

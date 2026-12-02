@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Potato Pod 3D</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a workshop drawing you can pick up and turn round; plain, exact, a little warm.
+   IDEA: an engineer's general-arrangement sheet: one big model, dimensions called out, parts list below.
+   PICTURE: the live 3D cabinet, rotatable, see-through walls, pink light glowing at the top.
+   COLOUR and TYPE: white sheet, near-black ink, leaf green accent, grow-light pink as the one glow; Archivo + Inter.
+   LAYOUT: title and three key sizes, the model full width, controls, then size table and key. */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#121513);--ink:light-dark(#141714,#e9ece7);--mute:light-dark(#5c635b,#a3aba1);
+--rule:light-dark(#e3e6e1,#2a2f2a);--leaf:light-dark(#3d7a29,#8cc46f);--pink:light-dark(#c2357f,#ff7cc4);--panel:light-dark(#f4f6f2,#1a1e1b)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,3.5vw,48px) max(5vw,16px);max-width:1240px;margin:0 auto}
+h1{font:700 clamp(30px,5vw,46px)/1.05 Archivo,system-ui,sans-serif;margin:0 0 6px;text-wrap:balance}
+.lead{color:var(--mute);margin:0 0 18px;max-width:64ch}
+.keys{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0}
+.keys div{border-top:2px solid var(--ink);padding-top:8px}
+.keys dt{font-size:13px;color:var(--mute)}.keys dd{margin:0;font:700 clamp(20px,3.2vw,30px)/1.1 Archivo,sans-serif;white-space:nowrap}
+.keys dd small{font:500 14px Inter,sans-serif;color:var(--mute);margin-left:4px}
+.stage{position:relative;height:min(80vh,760px);min-height:440px;background:var(--panel);border-block:1px solid var(--rule)}
+#c{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+.tag{position:absolute;transform:translate(-50%,-100%);font:500 12px/1.2 Inter,sans-serif;background:var(--bg);color:var(--ink);border:1px solid var(--rule);
+padding:3px 7px;border-radius:6px;white-space:nowrap;margin-top:-6px}
+.tag.dim{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.bar{display:flex;flex-wrap:wrap;gap:8px;padding-block:14px 0}
+.bar button{min-height:44px;padding:0 14px;font:500 14px Inter,sans-serif;border-radius:22px;border:1px solid var(--rule);background:var(--bg);color:var(--ink);cursor:pointer}
+.bar button[aria-pressed=true]{background:var(--leaf);color:#fff;border-color:var(--leaf)}
+.bar button:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+.hint{position:absolute;right:14px;top:12px;font-size:13px;color:var(--mute)}
+#err{position:absolute;inset:0;display:none;place-items:center;padding:24px;text-align:center;color:var(--mute)}
+.grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,4vw,56px)}
+h2{font:700 22px/1.2 Archivo,sans-serif;margin:0 0 10px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--rule);vertical-align:top}
+th{font-weight:500;color:var(--mute);font-size:13px}
+td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.key{list-style:none;padding:0;margin:0;columns:2;column-gap:20px;font-size:14px}
+.key li{break-inside:avoid;padding:4px 0;display:flex;gap:8px;align-items:baseline}
+.sw{flex:none;width:12px;height:12px;border-radius:3px;transform:translateY(1px);border:1px solid var(--rule)}
+.note{font-size:13px;color:var(--mute);margin-top:12px}
+@media(max-width:700px){.grid{grid-template-columns:minmax(0,1fr)}.key{columns:1}.stage{height:70vh}.keys{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+</style>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+</head>
+<body>
+<header class="band">
+  <h1>Potato Pod: the printed cabinet</h1>
+  <p class="lead">A 50 × 50 × 100 cm cabinet printed in 113 parts, one potato plant inside. The lower tiers hold the reservoir and the dark, misted root chamber. The upper tiers are the grow chamber, lined with mirror film and lit by pink LED strips. Everything is printed in black PETG. Drag to turn it, pinch or scroll to zoom.</p>
+  <dl class="keys">
+    <div><dt>Footprint</dt><dd>50 × 50<small>cm</small></dd></div>
+    <div><dt>Height</dt><dd>1.00<small>m</small></dd></div>
+    <div><dt>Reservoir</dt><dd>~22<small>L</small></dd></div>
+    <div><dt>Filament</dt><dd>~12<small>kg PETG</small></dd></div>
+  </dl>
+</header>
+
+<section class="stage" aria-label="3D model of the Potato Pod cabinet">
+  <canvas id="c"></canvas>
+  <div id="tags" aria-hidden="true"></div>
+  <div class="hint">Drag · pinch · scroll</div>
+  <div id="err">The 3D model couldn't load in this browser. The sizes are listed below.</div>
+</section>
+<div class="bar band" role="toolbar" aria-label="View options">
+  <button id="bInside" aria-pressed="true">See inside</button>
+  <button id="bDoors" aria-pressed="true">Doors</button>
+  <button id="bTags" aria-pressed="true">Labels</button>
+  <button id="bFront">Front</button>
+  <button id="bThree">3/4 view</button>
+</div>
+
+<section class="band grid">
+  <div>
+    <h2>Heights, from the floor</h2>
+    <table class="stack">
+      <thead><tr><th>Level</th><th>Height</th><th>What's there</th></tr></thead>
+      <tbody>
+        <tr><td>Feet</td><td class="n">0–2 cm</td><td>Printed feet; floor tiles stand on the floor</td></tr>
+        <tr><td>Reservoir tier</td><td class="n">2–17 cm</td><td>10 cm of solution, about 22 L, inside the pond liner</td></tr>
+        <tr><td>Root chamber</td><td class="n">17–33 cm</td><td>Mist manifold, roots, stolons and tubers; hatch with root camera on the front</td></tr>
+        <tr><td>Deck</td><td class="n">33 cm</td><td>Light-tight tiles with the plant port and sensor port</td></tr>
+        <tr><td>Grow chamber</td><td class="n">33–99 cm</td><td>Three tiers with magnetic front doors; training net at 59 cm</td></tr>
+        <tr><td>Canopy</td><td class="n">up to ~80 cm</td><td>About 47 cm of plant above the deck</td></tr>
+        <tr><td>Pink LED strips</td><td class="n">~97 cm</td><td>8 strips under the roof and 4 down the corners</td></tr>
+        <tr><td>Roof</td><td class="n">99–100 cm</td><td>Exhaust fan on the back of the top tier</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div>
+    <h2>What you're looking at</h2>
+    <ul class="key" id="key"></ul>
+    <p class="note">Every structural part comes from the CAD files. The pump, strips, fan, liner and plant are stand-ins at their real sizes. The bought parts are M8 rods, a pond liner, the LED strips in aluminium channel, the fan, the pump, the electronics and screws.</p>
+  </div>
+</section>
+
+<script type="module">
+{
+  const KEY = [
+    ['Black PETG: every printed part', '#2c2e30'],
+    ['Diamond mirror film (inside the grow chamber, not drawn)', '#c9ccd1'],
+    ['Pink LED strips', '#ff5ac8'],
+    ['Pond liner (the only waterproof layer)', '#141416'],
+    ['Nutrient solution', '#3c8cd2'],
+    ['Leaves and stem', '#6ea03c'],
+    ['Roots and stolons', '#e6e1cd'],
+    ['Tubers', '#cda05a']
+  ];
+  document.getElementById('key').innerHTML = KEY.map(([t, c]) => `<li><span class="sw" style="background:${c}"></span><span>${t}</span></li>`).join('');
+
+  const fail = () => { document.getElementById('err').style.display = 'grid'; };
+  let THREE, OrbitControls, GLTFLoader;
+  try {
+    THREE = await import('three');
+    ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+    ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js'));
+  } catch (e) { fail(); }
+
+  if (THREE) {
+    const canvas = document.getElementById('c');
+    const stage = canvas.parentElement;
+    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, 1, 0.01, 50);
+    const controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.minDistance = 0.3; controls.maxDistance = 6;
+
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f86, 1.5));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(2, 4, 3); scene.add(sun);
+    const glow = new THREE.PointLight(0xff5ac8, 0.6, 0.9); glow.position.set(0, 0.9, 0); scene.add(glow);
+    const floor = new THREE.Mesh(new THREE.CircleGeometry(0.55, 64), new THREE.MeshStandardMaterial({ color: 0x9aa096, transparent: true, opacity: 0.14, depthWrite: false }));
+    floor.rotation.x = -Math.PI / 2; scene.add(floor);
+
+    const mm = (x, y, z) => new THREE.Vector3(x / 1000, z / 1000, -y / 1000);
+    const see = [], doors = [];
+
+    const TAGS = [
+      ['Pink LED strips', mm(0, 0, 1000), [-70, -6]],
+      ['Plant, ~47 cm', mm(0, 0, 830), [-70, 0]],
+      ['Training net', mm(-225, -225, 595), [-40, 0]],
+      ['Plant port in deck', mm(0, 0, 340), [80, -10]],
+      ['Sensor port', mm(-130, 130, 400), [-50, -10]],
+      ['Hatch + root camera', mm(-106, -254, 180), [0, 30]],
+      ['Tubers form here', mm(160, 100, 290), [80, 10]],
+      ['Mist manifold', mm(0, 0, 195), [-80, 20]],
+      ['~22 L solution', mm(180, -150, 60), [40, 30]],
+      ['Exhaust fan', mm(-100, 265, 975), [70, -4]],
+      ['Electronics', mm(300, 0, 610), [30, -4]]
+    ];
+    const DIMS = [
+      { a: mm(-250, -300, 0), b: mm(250, -300, 0), label: '50 cm' },
+      { a: mm(-300, -250, 0), b: mm(-300, -250, 1000), label: '1.0 m' },
+      { a: mm(300, -250, 0), b: mm(300, -250, 330), label: 'Deck 33 cm' }
+    ];
+    const tagLayer = document.getElementById('tags');
+    const mk = (t, cls) => { const d = document.createElement('div'); d.className = cls; d.textContent = t; tagLayer.appendChild(d); return d; };
+    const tagEls = TAGS.map(([t]) => mk(t, 'tag'));
+    const dimEls = DIMS.map(({ label }) => mk(label, 'tag dim'));
+    const dimLines = new THREE.Group(); scene.add(dimLines);
+    const lineMat = new THREE.LineBasicMaterial({ color: 0x3d7a29 });
+    for (const { a, b } of DIMS) {
+      const dir = b.clone().sub(a).normalize();
+      let tick = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 0, 1));
+      tick = tick.lengthSq() > 0.01 ? tick.normalize().multiplyScalar(0.02) : new THREE.Vector3(0.02, 0, 0);
+      const g = new THREE.BufferGeometry().setFromPoints([a, b, a.clone().add(tick), a.clone().sub(tick), b.clone().add(tick), b.clone().sub(tick)]);
+      dimLines.add(new THREE.LineSegments(g, lineMat));
+    }
+
+    const loader = new GLTFLoader();
+    loader.load('cube.json', gltf => {
+      const root = gltf.scene;
+      root.rotation.x = -Math.PI / 2;
+      root.scale.setScalar(0.001);
+      root.traverse(o => {
+        if (!o.isMesh) return;
+        const name = o.name || o.parent?.name || '';
+        const m = o.material.clone();
+        m.vertexColors = true; m.roughness = 0.75; m.metalness = 0;
+        const col = o.geometry.getAttribute('color');
+        if (col && !o.geometry.userData.lin) {
+          const out = new Float32Array(col.count * 3);
+          for (let i = 0; i < col.count; i++) { out[i * 3] = col.getX(i) ** 2.2; out[i * 3 + 1] = col.getY(i) ** 2.2; out[i * 3 + 2] = col.getZ(i) ** 2.2; }
+          o.geometry.setAttribute('color', new THREE.BufferAttribute(out, 3));
+          o.geometry.userData.lin = true;
+        }
+        if (/Pink[ _]LED/.test(name)) { m.emissive = new THREE.Color(0xff3cb4); m.emissiveIntensity = 0.9; }
+        if (/Wall[ _]panels|Doors|liner|Corner[ _]posts/.test(name)) { m.transparent = true; m.opacity = 0.14; m.depthWrite = false; see.push(m); }
+        if (/solution/.test(name)) { m.transparent = true; m.opacity = 0.35; m.depthWrite = false; }
+        if (/Doors/.test(name)) doors.push(o);
+        o.material = m;
+      });
+      scene.add(root);
+    }, undefined, fail);
+
+    const views = { front: [0, 0.55, 2.6], three: [1.45, 1.15, 1.8] };
+    const go = name => {
+      const k = stage.clientWidth / stage.clientHeight < 0.8 ? 1.45 : 1;
+      const [x, y, z] = views[name];
+      camera.position.set(x * k, 0.5 + (y - 0.5) * k, z * k);
+      controls.target.set(0, 0.5, 0); controls.update();
+    };
+    const toggle = (id, fn) => { const b = document.getElementById(id); b.addEventListener('click', () => { const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); fn(on); }); };
+    toggle('bInside', on => see.forEach(m => { m.opacity = on ? 0.14 : 1; m.depthWrite = !on; m.needsUpdate = true; }));
+    toggle('bDoors', on => doors.forEach(o => { o.visible = on; }));
+    toggle('bTags', on => { tagLayer.style.display = on ? '' : 'none'; dimLines.visible = on; });
+    document.getElementById('bFront').addEventListener('click', () => go('front'));
+    document.getElementById('bThree').addEventListener('click', () => go('three'));
+
+    const resize = () => {
+      const w = stage.clientWidth, h = stage.clientHeight;
+      renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    };
+    const ro = new ResizeObserver(resize); ro.observe(stage); resize();
+    go('three');
+
+    const v = new THREE.Vector3();
+    const place = (el, p, o = [0, 0]) => {
+      v.copy(p).project(camera);
+      el.style.visibility = (v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1) ? 'visible' : 'hidden';
+      const k = stage.clientWidth < 600 ? 0.6 : 1;
+      el.style.left = ((v.x + 1) / 2 * stage.clientWidth + o[0] * k) + 'px';
+      el.style.top = ((1 - v.y) / 2 * stage.clientHeight + o[1] * k) + 'px';
+    };
+    const tick = () => {
+      controls.update();
+      TAGS.forEach(([, p, o], i) => place(tagEls[i], p, o));
+      DIMS.forEach(({ a, b }, i) => place(dimEls[i], a.clone().lerp(b, 0.5)));
+      renderer.render(scene, camera);
+      requestAnimationFrame(tick);
+    };
+    tick();
+  }
+}
+</script>
+</body>
+</html>
