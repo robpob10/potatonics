@@ -17,26 +17,20 @@
 #   POST /number/<name>/set?value=60     e.g. /number/Mist%20on%20time/set?value=45
 #   POST /select/Pump%20mode/set?option=Continuous
 #   GET  /events                         Server-Sent Events: every state change, live
-# Interim alerts go straight from the ESP32 to your phone via ntfy.sh until
-# your own software takes over.
+# Alerts go straight from the ESP32 to your phone via ntfy.sh (install the
+# ntfy app and subscribe to your topic). There is no buzzer or LED in V0.
 #
 # Pins (ESP32 DevKit v1):
-#   GPIO21/22  I2C SDA/SCL -> SHT31 (air by the canopy)
-#   (pH and EC are checked by hand with a pen meter; there are no probes on the ESP32)
-#   GPIO4      1-Wire      -> 2x DS18B20 (solution, root chamber air), 4.7k pull-up
+#   (pH, EC and solution temperature are checked by hand with a pen meter)
 #   GPIO26     relay IN    -> pump STOP relay (high-trigger module)
 #   GPIO27     flow meter  -> YF-S201 pulse output (via 10k/20k divider if powered at 5 V)
 #   GPIO25     float sw. 1 -> "low-ish" float, ~4 cm up; to GND, closed = water present
 #   GPIO19     float sw. 2 -> "critical" float, ~2 cm up (just above pump intake)
-#   GPIO18     buzzer      -> passive piezo (+ to GPIO18, - to GND, or via 100R)
-#   GPIO23     warning LED -> amber 5 mm LED + 220R to GND, on the front face
-#   GPIO13     button      -> front push button to GND: mute alarm / test
-#   GPIO16/17  HX711       -> DOUT/SCK (optional load cells)
+#   GPIO16/17  HX711       -> DOUT/SCK: the load cell the plant hangs from (plant scale)
 #   GPIO2      on-board LED status
-#   (mains lamp: switched over Wi-Fi by a Shelly smart plug, see lamp_plug_url)
+#   (mains lamp: on a plain timer plug in V0; a Shelly plug also works, see lamp_plug_url)
 #   GPIO33     optional: MOSFET gate for a 12/24 V strip lamp (PWM dimming)
 #   GPIO14     optional: white inspection LED MOSFET gate
-#   GPIO32     optional: 12 V PC fan PWM (blue wire), a small fan over the canopy
 
 substitutions:
   name: potatonics
@@ -44,12 +38,9 @@ substitutions:
   # --- calibration: replace with your own readings (see build guide) ---
   ntfy_topic: !secret ntfy_topic   # long random string; subscribe in the ntfy app
   flow_lpm_per_ppm: "0.002222"   # 1/450: YF-S201 gives ~450 pulses per litre
-  loadcell_zero_raw: "0"         # HX711 raw value with nothing on the board
-  loadcell_ref_raw: "100000"     # HX711 raw value with ref_kg on the board
-  loadcell_ref_kg: "10.0"
-  # Mains grow lamp on a Shelly Plus Plug UK (Gen2+, local HTTP API). Give the
-  # plug a fixed IP in your router and put it here, e.g. "http://192.168.1.50".
-  # Leave empty if the lamp is a 12/24 V strip lamp on the GPIO33 MOSFET.
+  # V0 runs the lamp from a mechanical timer plug, so leave this empty.
+  # Optional: a Shelly Plus Plug UK (Gen2+, local HTTP API) lets the ESP32 run
+  # the lamp instead. Give it a fixed IP and put it here, e.g. "http://192.168.1.50".
   lamp_plug_url: ""
 
 esphome:
@@ -89,7 +80,7 @@ web_server:
     username: !secret web_username
     password: !secret web_password
 
-# Interim push alerts: install the ntfy app and subscribe to your topic
+# Push alerts: install the ntfy app and subscribe to your topic
 http_request:
   timeout: 10s
 
@@ -120,15 +111,6 @@ script:
             Tags: potato
           body: !lambda return message;
 
-i2c:
-  sda: GPIO21
-  scl: GPIO22
-  scan: true
-
-one_wire:
-  - platform: gpio
-    pin: GPIO4
-
 status_led:
   pin: GPIO2
 
@@ -137,6 +119,28 @@ time:
   - platform: sntp
     id: sntp_time
     timezone: Europe/London
+    on_time:
+      # daily gain at noon; weekly weigh-in on your phone, Sunday noon
+      - seconds: 0
+        minutes: 0
+        hours: 12
+        then:
+          - lambda: |-
+              const float w = id(plant_weight).state;
+              if (isnan(w)) return;
+              if (!isnan(id(weight_yesterday))) id(plant_gain_day).publish_state(w - id(weight_yesterday));
+              id(weight_yesterday) = w;
+              auto now = id(sntp_time).now();
+              if (now.day_of_week != 1) return;        // 1 = Sunday
+              char msg[120];
+              if (isnan(id(weight_last_week))) {
+                snprintf(msg, sizeof(msg), "Plant weighs %.0f g.", w);
+              } else {
+                const float d = w - id(weight_last_week);
+                snprintf(msg, sizeof(msg), "Plant weighs %.0f g: %+.0f g this week (%+.0f g a day).", w, d, d / 7.0f);
+              }
+              id(weight_last_week) = w;
+              id(notify).execute("Potatonics: weekly weigh-in", std::string(msg), "low");
 
 # ---------------------------------------------------------------- globals
 globals:
@@ -155,17 +159,31 @@ globals:
   - id: off_mode_secs
     type: int
     initial_value: "0"
-  # water alarm: muted until the next refill; minutes since last beep
-  - id: alarm_muted
-    type: bool
+  # minutes since the last water alert, for repeat reminders
+  - id: water_alert_mins
+    type: int
+    initial_value: "0"
+  # plant scale: set from the dashboard with "Zero plant scale" and
+  # "Calibrate plant scale", kept across reboots
+  - id: scale_zero_raw
+    type: float
     restore_value: true
-    initial_value: "false"
-  - id: beep_mins
+    initial_value: "0"
+  - id: scale_g_per_count
+    type: float
+    restore_value: true
+    initial_value: "0.0055"      # typical 10 kg bar cell; calibrate to replace
+  - id: weight_yesterday
+    type: float
+    restore_value: true
+    initial_value: "NAN"
+  - id: weight_last_week
+    type: float
+    restore_value: true
+    initial_value: "NAN"
+  - id: scale_secs
     type: int
-    initial_value: "9999"
-  - id: led_mode            # 0 off, 1 slow flash, 2 fast flash
-    type: int
-    initial_value: "-1"
+    initial_value: "0"
 
 # ---------------------------------------------------------------- outputs
 output:
@@ -180,22 +198,6 @@ output:
     id: white_pwm
     pin: GPIO14
     frequency: 2000Hz
-  - platform: ledc
-    id: fan_pwm
-    pin: GPIO32
-    frequency: 25000Hz
-  - platform: ledc
-    id: buzzer_out
-    pin: GPIO18
-  - platform: gpio
-    id: warn_led_out
-    pin: GPIO23
-
-# Beeps for the water alarm (passive piezo)
-rtttl:
-  id: buzzer
-  output: buzzer_out
-  gain: 0.6
 
 light:
   - platform: monochromatic
@@ -210,35 +212,6 @@ light:
     output: white_pwm
     default_transition_length: 0s
     restore_mode: ALWAYS_OFF
-  # Front warning LED: slow flash = top up this week, fast flash = top up now
-  - platform: binary
-    id: warn_led
-    name: "Water warning LED"
-    output: warn_led_out
-    restore_mode: ALWAYS_OFF
-    entity_category: diagnostic
-    effects:
-      - strobe:
-          name: "Slow flash"
-          colors:
-            - state: true
-              duration: 300ms
-            - state: false
-              duration: 2700ms
-      - strobe:
-          name: "Fast flash"
-          colors:
-            - state: true
-              duration: 200ms
-            - state: false
-              duration: 300ms
-
-fan:
-  - platform: speed
-    id: exhaust_fan
-    name: "Exhaust fan"
-    output: fan_pwm
-    restore_mode: ALWAYS_ON
 
 switch:
   # Internal: ON = relay energised = pump STOPPED
@@ -316,24 +289,14 @@ number:
     optimistic: true
     entity_category: config
   - platform: template
-    id: quiet_from_h
-    name: "Quiet hours from"
-    icon: mdi:volume-off
-    min_value: 0
-    max_value: 23.5
-    step: 0.5
-    initial_value: 22
-    restore_value: true
-    optimistic: true
-    entity_category: config
-  - platform: template
-    id: quiet_until_h
-    name: "Quiet hours until"
-    icon: mdi:volume-high
-    min_value: 0
-    max_value: 23.5
-    step: 0.5
-    initial_value: 8
+    id: scale_cal_g
+    name: "Scale calibration weight"
+    icon: mdi:weight-gram
+    unit_of_measurement: g
+    min_value: 100
+    max_value: 5000
+    step: 1
+    initial_value: 1000
     restore_value: true
     optimistic: true
     entity_category: config
@@ -359,21 +322,44 @@ select:
 button:
   - platform: restart
     name: "Restart controller"
+  # Plant scale. Zero it with the empty cup (collar in, no plant), then put a
+  # known weight in the cup (a 1 L bottle of water is 1000 g plus the bottle),
+  # set "Scale calibration weight" to it and press Calibrate.
   - platform: template
-    name: "Mute water alarm"
-    icon: mdi:bell-off
+    name: "Zero plant scale"
+    icon: mdi:scale-balance
+    entity_category: config
     on_press:
-      - lambda: id(alarm_muted) = true;
+      - component.update: plant_raw
+      - delay: 1s
+      - lambda: |-
+          id(scale_zero_raw) = id(plant_raw).state;
+          id(weight_yesterday) = NAN;
+          id(weight_last_week) = NAN;
   - platform: template
-    name: "Test water alarm"
+    name: "Calibrate plant scale"
+    icon: mdi:scale
+    entity_category: config
+    on_press:
+      - component.update: plant_raw
+      - delay: 1s
+      - lambda: |-
+          const float counts = id(plant_raw).state - id(scale_zero_raw);
+          if (fabsf(counts) < 1000) {
+            ESP_LOGW("scale", "Calibration weight barely registers; is it in the cup?");
+            return;
+          }
+          id(scale_g_per_count) = id(scale_cal_g).state / counts;
+          ESP_LOGI("scale", "Calibrated: %.6f g per count", id(scale_g_per_count));
+  - platform: template
+    name: "Test phone alert"
     icon: mdi:bell-ring
     on_press:
-      - rtttl.play: "test:d=8,o=6,b=180:c,e,g,c7"
-      - light.turn_on:
-          id: warn_led
-          effect: "Fast flash"
-      - delay: 5s
-      - lambda: id(led_mode) = -1;   # let the alarm loop restore the real state
+      - script.execute:
+          id: notify
+          title: "Potatonics: test"
+          message: "Phone alerts are working."
+          priority: "default"
 
 # ---------------------------------------------------------------- the loop
 interval:
@@ -410,50 +396,44 @@ interval:
           if (want_on && id(pump_stop_relay).state) id(pump_stop_relay).turn_off();
           if (!want_on && !id(pump_stop_relay).state) id(pump_stop_relay).turn_on();
           id(pump_on_secs) = want_on ? id(pump_on_secs) + 1 : 0;
+          // Plant scale: weigh just before each mist burst, when the roots
+          // have dripped for the whole off period, so wet roots weigh the same
+          // every time. With no off period, weigh once a minute instead.
+          id(scale_secs)++;
+          bool weigh = false;
+          if (mode == 0) {
+            const int on_s = (int) id(mist_on_s).state;
+            const int off_s = (int) id(mist_off_s).state;
+            const int period = on_s + off_s;
+            weigh = off_s >= 30 && period > 0 && id(cycle_pos) == period - 3;
+          } else {
+            weigh = id(scale_secs) >= 60;
+          }
+          if (weigh) {
+            id(scale_secs) = 0;
+            id(plant_raw).update();
+          }
 
-  # Water alarm. Two floats: "low-ish" (~1-2 weeks left at peak drinking)
-  # and "critical" (a few days left, pump intake close). Low-ish: slow flash
-  # plus a short chirp every 2 h. Critical: fast flash plus beeps every
-  # 10 min. No beeps in quiet hours; the LED keeps flashing. Mute (button or
-  # API) silences beeps until the next refill; the LED still flashes.
-  # The front LED is tiny and faces the room, not the leaves, so it does not
-  # break the plant's night.
-  - interval: 10s
+  # Water reminders. The floats send an alert the moment they drop (see
+  # binary_sensor); while the water stays low this repeats it, daily when
+  # low-ish and every 3 h when critical, so one missed notification is not
+  # the end of the plant.
+  - interval: 60s
     then:
       - lambda: |-
           const bool crit = id(water_critical).state;
           const bool low = crit || id(water_low).state;
-          if (!low) id(alarm_muted) = false;           // refilled: re-arm
-          const int want_led = crit ? 2 : (low ? 1 : 0);
-          if (want_led != id(led_mode)) {
-            id(led_mode) = want_led;
-            if (want_led == 0) {
-              id(warn_led).turn_off().perform();
-            } else {
-              auto call = id(warn_led).turn_on();
-              call.set_effect(want_led == 2 ? "Fast flash" : "Slow flash");
-              call.perform();
-            }
+          if (!low) { id(water_alert_mins) = 0; return; }
+          id(water_alert_mins)++;
+          if (id(water_alert_mins) < (crit ? 180 : 24 * 60)) return;
+          id(water_alert_mins) = 0;
+          if (crit) {
+            id(notify).execute("Potatonics: TOP UP NOW (reminder)",
+                               "Water is still critically low.", "high");
+          } else {
+            id(notify).execute("Potatonics: top up this week (reminder)",
+                               "Water is still low-ish.", "default");
           }
-          if (!low) { id(beep_mins) = 9999; return; }
-          // quiet hours (window may wrap past midnight)
-          bool quiet = false;
-          auto now = id(sntp_time).now();
-          if (now.is_valid()) {
-            const float t = now.hour + now.minute / 60.0f;
-            const float a = id(quiet_from_h).state, b = id(quiet_until_h).state;
-            quiet = (a <= b) ? (t >= a && t < b) : (t >= a || t < b);
-          }
-          if (quiet || id(alarm_muted)) return;
-          const int every = crit ? 10 : 120;
-          if (id(beep_mins) >= every) {
-            id(beep_mins) = 0;
-            id(buzzer).play(std::string(crit ? "crit:d=16,o=6,b=200:a,p,a,p,a,8p,a,p,a,p,a"
-                                             : "low:d=16,o=6,b=160:e,p,c"));
-          }
-  - interval: 60s
-    then:
-      - lambda: if (id(beep_mins) < 9999) id(beep_mins)++;
 
   # Light schedule: runs on the ESP32 so the plant's day survives Wi-Fi or
   # server outages. Only acts once the clock has synced.
@@ -488,52 +468,9 @@ interval:
               id(lamp_plug_set).execute(day);
             }
           }
-      # Fan: at least 30%, ramps 22-28 C, extra for high humidity
-      - lambda: |-
-          float t = id(air_temp).state;
-          float rh = id(air_rh).state;
-          float sp = 30.0f;
-          if (!isnan(t)) sp = std::max(sp, 30.0f + (t - 22.0f) * (70.0f / 6.0f));
-          if (!isnan(rh) && rh > 85.0f) sp = std::max(sp, 60.0f);
-          if (isnan(t)) sp = 70.0f;
-          sp = std::min(100.0f, std::max(30.0f, sp));
-          auto call = id(exhaust_fan).turn_on();
-          call.set_speed((int) roundf(sp));
-          call.perform();
 
 # ---------------------------------------------------------------- sensors
 sensor:
-  - platform: dallas_temp
-    id: solution_temp
-    name: "Solution temperature"
-    # address: 0x1234567890abcdef   # fill in from the boot log, one per probe
-    index: 0
-    update_interval: 30s
-    on_value_range:
-      - above: 23.0
-        then:
-          - script.execute:
-              id: notify
-              title: "Potatonics: solution warm"
-              message: !lambda 'return "Solution is " + to_string((int) x) + " C. Above ~20 C tuber set drops and root rot risk rises.";'
-              priority: "default"
-  - platform: dallas_temp
-    id: chamber_temp
-    name: "Root chamber temperature"
-    # address: 0xfedcba0987654321
-    index: 1
-    update_interval: 30s
-
-  - platform: sht3xd
-    address: 0x44
-    temperature:
-      id: air_temp
-      name: "Grow chamber temperature"
-    humidity:
-      id: air_rh
-      name: "Grow chamber humidity"
-    update_interval: 30s
-
   # Flow meter on the pump line: proves the pump is actually moving water
   - platform: pulse_counter
     id: flow_lpm
@@ -547,23 +484,37 @@ sensor:
     filters:
       - multiply: ${flow_lpm_per_ppm}   # pulses/min -> L/min
 
-  # Optional: load cells (not used in the cube version; kept for the tote build)
+  # Plant scale: the whole plant hangs from one bar load cell (weigh_cup on
+  # weigh_base). Read on demand from the mist loop, then turned into grams.
   - platform: hx711
-    id: system_mass
-    name: "System mass"
+    id: plant_raw
+    internal: true
     dout_pin: GPIO16
     clk_pin: GPIO17
     gain: 128
-    update_interval: 60s
-    unit_of_measurement: kg
-    accuracy_decimals: 2
+    update_interval: never
+    on_value:
+      - lambda: |-
+          id(plant_weight).publish_state((x - id(scale_zero_raw)) * id(scale_g_per_count));
+  - platform: template
+    id: plant_weight
+    name: "Plant weight"
+    icon: mdi:weight-gram
+    unit_of_measurement: g
+    accuracy_decimals: 0
+    state_class: measurement
+    update_interval: never
     filters:
-      - median:
-          window_size: 5
+      - median:          # one reading per mist cycle; ignore a knocked leaf
+          window_size: 3
           send_every: 1
-      - calibrate_linear:
-          - ${loadcell_zero_raw} -> 0
-          - ${loadcell_ref_raw} -> ${loadcell_ref_kg}
+  - platform: template
+    id: plant_gain_day
+    name: "Plant weight gain (24 h)"
+    icon: mdi:trending-up
+    unit_of_measurement: g
+    accuracy_decimals: 0
+    update_interval: never
 
   - platform: wifi_signal
     name: "Wi-Fi signal"
@@ -607,28 +558,6 @@ binary_sensor:
           title: "Potatonics: TOP UP NOW"
           message: "Water nearly gone: a few days at most before the pump runs dry."
           priority: "high"
-
-  # Front button: short press = mute until refilled, long press = test
-  - platform: gpio
-    id: front_button
-    name: "Front button"
-    internal: true
-    pin:
-      number: GPIO13
-      mode: INPUT_PULLUP
-      inverted: true
-    filters:
-      - delayed_on: 30ms
-    on_click:
-      - min_length: 30ms
-        max_length: 1s
-        then:
-          - lambda: id(alarm_muted) = true;
-          - rtttl.play: "ok:d=32,o=6,b=200:g"
-      - min_length: 2s
-        max_length: 6s
-        then:
-          - rtttl.play: "test:d=8,o=6,b=180:c,e,g,c7"
 
   - platform: template
     id: pump_running

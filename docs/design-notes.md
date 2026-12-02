@@ -48,10 +48,23 @@ at planting and harvest, and that can be repeated to grow more.
 - **Lamp about 30 cm above the leaves.** With no reflective walls, light that
   spreads past the plant is wasted, so the lamp hangs low and is raised as the
   plant grows.
-- **Smart plug for the lamp.** Keeps all mains wiring out of the build. The ESP32
-  switches the plug over Wi-Fi on its own schedule.
-- **Two float switches.** One warns with about 1–2 weeks of water left, the other
-  with a few days left. A cut cable reads as low water, so it can't fail silently.
+- **Timer plug for the lamp.** Keeps all mains wiring out of the build, and costs
+  £7.50 instead of £19 for a Shelly smart plug. The firmware can still drive a
+  Shelly later, for cheap-rate lighting.
+- **Two float switches, alerts on the phone.** One warns with about 1–2 weeks of
+  water left, the other with a few days left. A cut cable reads as low water, so
+  it can't fail silently. The early buzzer, LED and mute button were dropped in
+  favour of ntfy alerts that repeat while the water stays low.
+- **Flow meter kept.** It is the only thing that notices a dead or dry-running
+  pump, which is the one failure that kills the plant within hours.
+- **Plant scale.** The collar sits in a cup that hangs from one bar load cell, so
+  the ESP32 weighs the whole plant. Weighing the whole box was rejected: the
+  15 L of water changes by kilos between top-ups and swamps the tubers. The plant
+  is weighed just before each mist burst, so the water clinging to the roots is
+  about the same each time. A light trap (skirt, ring wall, cup) keeps the root
+  chamber dark without the cup touching anything.
+- **No temperature or air sensors.** The handheld pen reads solution
+  temperature, and nothing in V0 acted on the air sensor.
 - **Handheld pH and EC pens.** Saves about £65 and two cables over fixed probes.
   The price is no logged history of pH or EC.
 
