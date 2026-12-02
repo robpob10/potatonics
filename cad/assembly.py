@@ -1,7 +1,7 @@
 """
-Full Potato Pod assembly for visualisation -> ../renders/assembly.glb
+Full Potatonics assembly for visualisation -> ../renders/assembly.glb
 
-Real printed parts come from potato_pod.py (use orientation); bought parts
+Real printed parts come from potatonics.py (use orientation); bought parts
 (tote, pump, light, tent, plant) are simple stand-ins at their real sizes.
 Units mm, origin = floor centre under the tote, Z up, X along the tote.
 """
@@ -13,7 +13,7 @@ import numpy as np
 import trimesh
 from build123d import Pos, Rot, Rectangle, extrude, export_stl
 
-import potato_pod as pp
+import potatonics as pp
 
 OUT = Path(__file__).resolve().parent.parent / "renders"
 

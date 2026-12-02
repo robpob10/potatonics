@@ -1,4 +1,4 @@
-"""Full Potato Pod CUBE assembly -> ../renders/cube_assembly.glb (mm, Z up, origin floor centre)."""
+"""Full Potatonics CUBE assembly -> ../renders/cube_assembly.glb (mm, Z up, origin floor centre)."""
 import math
 import tempfile
 from pathlib import Path
@@ -8,7 +8,7 @@ import trimesh
 from build123d import export_stl
 
 import cube as cb
-import potato_pod as pp
+import potatonics as pp
 
 OUT = Path(__file__).resolve().parent.parent / "renders"
 scene = trimesh.Scene()

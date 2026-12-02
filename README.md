@@ -4,7 +4,7 @@ Growing potatoes indoors without soil: one plant, misted roots in a dark box,
 leaves in open air under an LED lamp, run by an ESP32. A hobby project aimed at
 calories per square metre, not profit.
 
-![Potato Pod V0: a black storage box with the plant growing out of its lid, under a lamp hung from a clothes rail; below, the box cut away to show the mister, roots and tubers](renders/setup.png)
+![Potatonics V0: a black storage box with the plant growing out of its lid, under a lamp hung from a clothes rail; below, the box cut away to show the mister, roots and tubers](renders/setup.png)
 
 ## Status
 
@@ -39,7 +39,7 @@ Left out of V0 on purpose: camera, inspection hatch, pH/EC probes, auto-dosing.
    wiring, grow protocol, risks.
 2. [print-kit/PRINT_KIT.md](print-kit/PRINT_KIT.md): the four STLs, slicer
    settings and the lid drilling table.
-3. [esphome/potato-pod.yaml](esphome/potato-pod.yaml): the controller firmware.
+3. [esphome/potatonics.yaml](esphome/potatonics.yaml): the controller firmware.
 
 ## What's in the repo
 
@@ -48,10 +48,10 @@ Left out of V0 on purpose: camera, inspection hatch, pH/EC probes, auto-dosing.
 | `docs/build-guide.md` | The full V0 build guide |
 | `docs/design-notes.md` | Why the design is the way it is, and the ideas parked for later |
 | `print-kit/` | V0 print files: mister manifold, its stand, electronics box and lid |
-| `esphome/potato-pod.yaml` | Controller firmware (ESPHome) |
+| `esphome/potatonics.yaml` | Controller firmware (ESPHome) |
 | `esphome/potato-cam-*.yaml` | ESP32-CAM firmware. Not used in V0 |
 | `esphome/secrets.yaml.example` | Copy to `secrets.yaml` and fill in. `secrets.yaml` is git-ignored |
-| `cad/potato_pod.py` | Parametric parts library (build123d): manifold, stand, electronics box, ports, hatch |
+| `cad/potatonics.py` | Parametric parts library (build123d): manifold, stand, electronics box, ports, hatch |
 | `cad/setup_scene.py` | Builds the V0 concept render scene |
 | `cad/cube.py`, `cad/cube_assembly.py` | Earlier design: a fully printed 50 × 50 × 100 cm cabinet (113 parts) |
 | `cad/assembly.py`, `cad/render.py` | Earlier tote assembly; STL checker and preview sheet |
@@ -64,7 +64,7 @@ Left out of V0 on purpose: camera, inspection hatch, pH/EC probes, auto-dosing.
 The ESP32 runs the plant by itself. Anything else only reads data and changes
 settings, so if that software crashes, the plant carries on.
 
-Controller (`http://potato-pod.local`, HTTP digest auth):
+Controller (`http://potatonics.local`, HTTP digest auth):
 
 | Call | What |
 | --- | --- |
@@ -90,13 +90,13 @@ until the next refill; hold it for 2 s to test.
 ```bash
 pip install build123d trimesh matplotlib scipy networkx
 cd cad
-python potato_pod.py      # tote parts -> ../stl, ../step
+python potatonics.py      # tote parts -> ../stl, ../step
 python cube.py            # earlier cabinet parts (clears and rewrites ../stl, ../step)
 python render.py          # checks every STL, redraws ../renders/all_parts.png
 
 pip install esphome
 cd ../esphome && cp secrets.yaml.example secrets.yaml   # fill it in
-esphome run potato-pod.yaml
+esphome run potatonics.yaml
 ```
 
 The V0 mister stand in `print-kit/` is exported with `STAND_H = 120` (the

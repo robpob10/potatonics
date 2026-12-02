@@ -1,4 +1,4 @@
-# Potato Pod — single-plant aeroponic potato build
+# Potatonics: single-plant aeroponic potato build
 
 _V0 build guide, exported on 2026-12-02. Nothing here has been built or tested yet: yields, prices and timings are estimates._
 
@@ -103,7 +103,7 @@ If the ESP32 dies, the relay drops out and the pump keeps running (fails wet).
 
 The 12 V 5 A supply feeds the pump through the relay, plus the optional fan. A 5 V buck converter feeds the ESP32 and the sensor boards. The mains supply and the lamp's smart plug stay outside the box, so only 12 V goes near the water.
 
-**Firmware.** Copy `secrets.yaml.example` to `secrets.yaml` and set `lamp_plug_url` to the smart plug's address. Then flash `esphome/potato-pod.yaml` to the controller. ESPHome generates firmware from config, so treat it as a stopgap you can later replace with your own firmware in C++, MicroPython or Rust (esp-rs). If you do, keep the fail-wet pump logic on the chip. The controller exposes the mist on and off times, a pump mode (Auto, Continuous, or Off, which reverts to Auto after 30 minutes) and a fault-flow threshold. It also exposes the light schedule, an on time and the photoperiod, which switch the lamp's plug. The schedule runs on the chip's own clock, so the plant's day survives Wi-Fi outages. The water alarm's quiet hours are settable too. It also serves a dashboard at potato-pod.local.
+**Firmware.** Copy `secrets.yaml.example` to `secrets.yaml` and set `lamp_plug_url` to the smart plug's address. Then flash `esphome/potatonics.yaml` to the controller. ESPHome generates firmware from config, so treat it as a stopgap you can later replace with your own firmware in C++, MicroPython or Rust (esp-rs). If you do, keep the fail-wet pump logic on the chip. The controller exposes the mist on and off times, a pump mode (Auto, Continuous, or Off, which reverts to Auto after 30 minutes) and a fault-flow threshold. It also exposes the light schedule, an on time and the photoperiod, which switch the lamp's plug. The schedule runs on the chip's own clock, so the plant's day survives Wi-Fi outages. The water alarm's quiet hours are settable too. It also serves a dashboard at potatonics.local.
 
 **Calibration.** The controller has no pH or EC probes, so nothing on it needs calibrating. Calibrate the handheld pens instead: the pH pen in the 7.00 and 4.00 buffers, and the EC pen in the 1.413 mS/cm standard, before the first use and then monthly.
 
@@ -122,7 +122,7 @@ The 12 V 5 A supply feeds the pump through the relay, plus the optional fan. A 5
 
 ## Grow protocol
 
-Expect about 14–16 weeks from chitting to harvest with an early variety. Set each stage's mist timings on the controller's dashboard (potato-pod.local), and reach the EC target by dosing nutrient and checking with the handheld pen.
+Expect about 14–16 weeks from chitting to harvest with an early variety. Set each stage's mist timings on the controller's dashboard (potatonics.local), and reach the EC target by dosing nutrient and checking with the handheld pen.
 
 **Variety and seed.** Buy certified seed potatoes of an early variety such as Rocket, Swift or Charlotte. Earlies tuberise quickly and finish in about 14 weeks. The open canopy has no height limit, but a compact variety stays within the lamp's footprint. Don't use supermarket potatoes: they may be treated to stop sprouting and can carry disease.
 

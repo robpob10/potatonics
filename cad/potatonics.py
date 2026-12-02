@@ -1,9 +1,9 @@
 """
-Potato Pod - parametric printed parts for a single-plant low-pressure
+Potatonics - parametric printed parts for a single-plant low-pressure
 aeroponic potato system.
 
 Units: mm.  Library: build123d (pip install build123d).
-Run:   python potato_pod.py            -> writes ../stl/*.stl and ../step/*.step
+Run:   python potatonics.py            -> writes ../stl/*.stl and ../step/*.step
 
 Every part fits in a 180 x 180 x 180 mm build volume (Bambu A1 mini and up).
 Change the parameters in the PARAMS block to match the tote, hardware and

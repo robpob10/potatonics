@@ -1,4 +1,4 @@
-# Potato Pod V0: print kit
+# Potatonics V0: print kit
 
 V0 is the simplest build that grows a plant: a **Really Useful Box 42 L, solid
 black** (42BKR, external 520 × 440 × 310 mm, internal 405 × 365 × 280 mm) with
@@ -19,7 +19,7 @@ Total: about 0.25 kg of PETG and roughly 10 hours of printing. Any small plastic
 project box can stand in for the electronics box, which leaves two parts.
 
 `spider_stand.stl` here is exported with `STAND_H = 120`; the default in
-`cad/potato_pod.py` is 140 for deeper boxes. The optional camera hatch from
+`cad/potatonics.py` is 140 for deeper boxes. The optional camera hatch from
 earlier versions is still in `stl/` (`hatch_frame`, `hatch_backing`, `hatch_door`).
 
 ## Print settings (Orca-Flashforge / FlashPrint)

@@ -1,4 +1,4 @@
-# Potato Pod controller - ESP32 DevKit (esp32dev) running ESPHome.
+# Potatonics controller - ESP32 DevKit (esp32dev) running ESPHome.
 #
 # Fail-safe principle: the pump is wired to the relay's NORMALLY-CLOSED
 # contact. The ESP32 energises the relay only to STOP the pump during the
@@ -39,8 +39,8 @@
 #   GPIO32     optional: 12 V PC fan PWM (blue wire), a small fan over the canopy
 
 substitutions:
-  name: potato-pod
-  friendly_name: Potato Pod
+  name: potatonics
+  friendly_name: Potatonics
   # --- calibration: replace with your own readings (see build guide) ---
   ntfy_topic: !secret ntfy_topic   # long random string; subscribe in the ntfy app
   flow_lpm_per_ppm: "0.002222"   # 1/450: YF-S201 gives ~450 pulses per litre
@@ -75,12 +75,12 @@ wifi:
   ssid: !secret wifi_ssid
   password: !secret wifi_password
   ap:
-    ssid: "Potato Pod Fallback"
+    ssid: "Potatonics Fallback"
     password: !secret fallback_password
 
 captive_portal:
 
-# Dashboard + REST/SSE API at http://potato-pod.local
+# Dashboard + REST/SSE API at http://potatonics.local
 web_server:
   port: 80
   version: 3
@@ -514,7 +514,7 @@ sensor:
         then:
           - script.execute:
               id: notify
-              title: "Potato Pod: solution warm"
+              title: "Potatonics: solution warm"
               message: !lambda 'return "Solution is " + to_string((int) x) + " C. Above ~20 C tuber set drops and root rot risk rises.";'
               priority: "default"
   - platform: dallas_temp
@@ -588,7 +588,7 @@ binary_sensor:
     on_press:
       - script.execute:
           id: notify
-          title: "Potato Pod: top up this week"
+          title: "Potatonics: top up this week"
           message: "Water is low-ish: roughly 1-2 weeks left. Top up with plain water, then recheck EC."
           priority: "default"
   - platform: gpio
@@ -604,7 +604,7 @@ binary_sensor:
     on_press:
       - script.execute:
           id: notify
-          title: "Potato Pod: TOP UP NOW"
+          title: "Potatonics: TOP UP NOW"
           message: "Water nearly gone: a few days at most before the pump runs dry."
           priority: "high"
 
@@ -648,7 +648,7 @@ binary_sensor:
     on_press:
       - script.execute:
           id: notify
-          title: "Potato Pod: PUMP FAULT"
+          title: "Potatonics: PUMP FAULT"
           message: "Pump commanded on but no flow. Roots start drying within an hour or two. Check pump, hose and reservoir now."
           priority: "urgent"
 

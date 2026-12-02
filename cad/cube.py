@@ -1,5 +1,5 @@
 """
-Potato Pod CUBE - fully printed 500 x 500 x ~1000 mm cabinet.
+Potatonics CUBE - fully printed 500 x 500 x ~1000 mm cabinet.
 
 Run:  python cube.py   -> ../stl/*.stl, ../step/*.step, part table + filament estimate
 
@@ -27,7 +27,7 @@ from pathlib import Path
 
 from build123d import Align, Box, Cylinder, Part, Pos, Rot, export_step, export_stl, Plane, mirror
 
-import potato_pod as pp
+import potatonics as pp
 
 pp.STAND_H = 125.0          # manifold stand: sprayers ~7 cm above a 10 cm deep reservoir
 
@@ -286,7 +286,7 @@ PARTS = {
     "floor_tile":           (floor_tile, 4, "black", ""),
     "strip_clip":           (strip_clip, 24, "black", "16 roof + 8 posts"),
     "cam_wall_mount":       (cam_wall_mount, 1, "black", ""),
-    # reused from potato_pod.py
+    # reused from potatonics.py
     "lid_flange":           (pp.lid_flange, 1, "black", "plant port, on the deck"),
     "sensor_flange":        (pp.sensor_flange, 1, "black", ""),
     "backing_ring":         (pp.backing_ring, 2, "black", ""),
