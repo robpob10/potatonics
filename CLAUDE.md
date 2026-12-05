@@ -38,6 +38,7 @@ extend it.
 | --- | --- |
 | `README.md` | Overview, status, HTTP interface, phone alerts, regeneration commands |
 | `docs/build-guide.md` | The V0 build guide: parts, printing, assembly, wiring, firmware, grow protocol, risks |
+| `docs/bench-test.md` | Desk test of the controller and sensors before the box is wet, with a results table |
 | `docs/design-notes.md` | Why each choice was made; sizing rules; ideas parked for later |
 | `print-kit/` | The seven V0 STLs, `kit.png`, `PRINT_KIT.md` (parts, slicer settings, plant scale, lid holes) |
 | `cad/v0_kit.py` | Builds the V0 print kit, including the plant scale and float bracket. Sets `STAND_H = 120`. Load-cell hole pattern is in the `LC_*` constants |

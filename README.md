@@ -53,6 +53,7 @@ tubers.
 | Path | What |
 | --- | --- |
 | `docs/build-guide.md` | The full V0 build guide |
+| `docs/bench-test.md` | Step-by-step desk test of the controller, relay, pump, sensors and alerts before the box is wet |
 | `docs/design-notes.md` | Why the design is the way it is, and the ideas parked for later |
 | `print-kit/` | V0 print files: mister manifold and stand, electronics box and lid, plant scale, float bracket |
 | `esphome/potatonics.yaml` | Controller firmware (ESPHome) |
