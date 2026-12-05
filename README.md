@@ -12,7 +12,8 @@ calories per square metre, not profit.
 
 - The printed parts are generated from code, and each mesh is a closed solid that
   fits a 220 mm bed. None has been through a printer.
-- The firmware passes `esphome config`. It has not been compiled or flashed.
+- The firmware compiles with ESPHome 2026.11.1. It has not been flashed or run
+  on hardware.
 - Yields, costs and timings in the docs are estimates from published trials and
   shop listings, not measurements.
 

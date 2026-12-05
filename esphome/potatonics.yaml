@@ -11,8 +11,8 @@
 # dashboards, AI summaries) only reads data and adjusts settings over HTTP,
 # so if that software crashes the plant carries on regardless.
 #
-# Interface for your own software (ESPHome web_server v3, HTTP basic auth):
-#   GET  /sensor/<name>                  e.g. /sensor/Solution%20temperature, /sensor/Mist%20flow
+# Interface for your own software (ESPHome web_server v3, HTTP digest auth):
+#   GET  /sensor/<name>                  e.g. /sensor/Plant%20weight, /sensor/Mist%20flow
 #   GET  /binary_sensor/<name>           e.g. /binary_sensor/Pump%20fault
 #   POST /number/<name>/set?value=60     e.g. /number/Mist%20on%20time/set?value=45
 #   POST /select/Pump%20mode/set?option=Continuous
@@ -23,7 +23,7 @@
 # Pins (ESP32 DevKit v1):
 #   (pH, EC and solution temperature are checked by hand with a pen meter)
 #   GPIO26     relay IN    -> pump STOP relay (high-trigger module)
-#   GPIO27     flow meter  -> YF-S201 pulse output (via 10k/20k divider if powered at 5 V)
+#   GPIO27     flow meter  -> YF-S201 pulse output (via 1k/2k divider if powered at 5 V)
 #   GPIO25     float sw. 1 -> "low-ish" float, ~4 cm up; to GND, closed = water present
 #   GPIO19     float sw. 2 -> "critical" float, ~2 cm up (just above pump intake)
 #   GPIO16/17  HX711       -> DOUT/SCK: the load cell the plant hangs from (plant scale)
@@ -105,9 +105,19 @@ script:
     then:
       - http_request.post:
           url: https://ntfy.sh/${ntfy_topic}
+          # Header lambdas must return const char*, and the script's
+          # parameters are copies that die when the lambda returns, so keep
+          # each value in a static buffer. Safe because the script is queued:
+          # one request is built at a time and its headers are copied at once.
           request_headers:
-            Title: !lambda return title;
-            Priority: !lambda return priority;
+            Title: !lambda |-
+              static std::string buf;
+              buf = title;
+              return buf.c_str();
+            Priority: !lambda |-
+              static std::string buf;
+              buf = priority;
+              return buf.c_str();
             Tags: potato
           body: !lambda return message;
 
