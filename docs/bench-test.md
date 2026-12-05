@@ -135,17 +135,20 @@ falls with it, lagging by up to 10 s.
 2. Pull the flow sensor's yellow wire out of its Wago connector. Leave the pump
    running in the water.
 
-**Expect:** Mist flow drops to 0 within 10 s. "Pump fault" turns on about 15 s
-later, and an **urgent** "Potatonics: PUMP FAULT" notification arrives.
-Reconnect the wire: Mist flow returns and Pump fault clears.
+**Expect:** Mist flow drops to 0 within 10 s. "Pump fault" turns on 15–25 s after
+you pull the wire (two 10 s flow readings with the pump running and no flow),
+and an **urgent** "Potatonics: PUMP FAULT" notification arrives. Reconnect the
+wire: within 10–20 s Mist flow returns and Pump fault clears.
+
+3. Repeat in **Auto cycle** with the short bursts of grow stages 3–5: Mist on
+   time 30 s, Mist off time 30 s. Pull the wire during an off phase.
+
+**Expect:** the fault turns on 15–25 s into the next burst, with the same
+notification. It clears during the first burst after you reconnect.
 
 Then set **Pump fault flow threshold** to about half the flow you'll measure with
-the nozzles fitted (default 0.5 L/min).
-
-**Known gap:** in Auto cycle the alert needs a mist burst of at least 35 s (20 s
-of running, then 15 s of no flow). Stages 3–5 of the grow protocol use 30 s
-bursts, so with the current firmware a dead pump goes unreported then. Test the
-alert in Continuous mode as above. The firmware should be fixed before week 5.
+the nozzles fitted (default 0.5 L/min). The check needs mist bursts of at least
+10 s; with 5 s bursts it can't tell a dead pump from a working one.
 
 ## 7. Float switches
 

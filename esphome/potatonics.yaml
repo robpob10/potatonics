@@ -50,6 +50,9 @@ esphome:
     priority: -100
     then:
       - logger.log: "Boot: pump defaults to running until the cycle takes over"
+      - binary_sensor.template.publish:
+          id: pump_fault
+          state: OFF
 
 esp32:
   board: esp32dev
@@ -192,6 +195,14 @@ globals:
     restore_value: true
     initial_value: "NAN"
   - id: scale_secs
+    type: int
+    initial_value: "0"
+  # pump fault: settled pump-running seconds in the current 10 s flow window,
+  # and how many windows in a row the pump ran but the flow meter saw too little
+  - id: flow_run_secs
+    type: int
+    initial_value: "0"
+  - id: flow_dry_windows
     type: int
     initial_value: "0"
 
@@ -406,6 +417,9 @@ interval:
           if (want_on && id(pump_stop_relay).state) id(pump_stop_relay).turn_off();
           if (!want_on && !id(pump_stop_relay).state) id(pump_stop_relay).turn_on();
           id(pump_on_secs) = want_on ? id(pump_on_secs) + 1 : 0;
+          // count running seconds for the pump fault check, skipping the
+          // first 3 s of each burst while the flow builds up
+          if (id(pump_on_secs) > 3) id(flow_run_secs)++;
           // Plant scale: weigh just before each mist burst, when the roots
           // have dripped for the whole off period, so wet roots weigh the same
           // every time. With no off period, weigh once a minute instead.
@@ -493,6 +507,25 @@ sensor:
     update_interval: 10s
     filters:
       - multiply: ${flow_lpm_per_ppm}   # pulses/min -> L/min
+    # Pump fault check, once per 10 s reading. x is the average flow over the
+    # window, so a window where the pump ran for only part of the time is
+    # judged against a threshold scaled to that part. Windows with under 5 s
+    # of settled running are skipped, and the dry count carries across mist
+    # bursts, so it works for bursts of 10 s or more (5 s bursts can't be
+    # judged). A dead pump is flagged about 15-25 s into the first dry burst.
+    on_value:
+      - lambda: |-
+          const int run = id(flow_run_secs);
+          id(flow_run_secs) = 0;
+          if (run < 5) return;
+          const float need = id(flow_min_lpm).state * (float) run / 10.0f;
+          if (x >= need) {
+            id(flow_dry_windows) = 0;
+            if (id(pump_fault).state) id(pump_fault).publish_state(false);
+          } else {
+            id(flow_dry_windows)++;
+            if (id(flow_dry_windows) >= 2 && !id(pump_fault).state) id(pump_fault).publish_state(true);
+          }
 
   # Plant scale: the whole plant hangs from one bar load cell (weigh_cup on
   # weigh_base). Read on demand from the mist loop, then turned into grams.
@@ -579,11 +612,9 @@ binary_sensor:
     id: pump_fault
     name: "Pump fault"
     device_class: problem
-    # commanded on for 20 s+ but the flow meter sees (almost) nothing
-    lambda: |-
-      return id(pump_on_secs) >= 20 && id(flow_lpm).state < id(flow_min_lpm).state;
-    filters:
-      - delayed_on: 15s
+    # Set from the Mist flow sensor: two 10 s windows in which the pump ran
+    # but the flow stayed below "Pump fault flow threshold". Clears on the
+    # first window with enough flow.
     on_press:
       - script.execute:
           id: notify
